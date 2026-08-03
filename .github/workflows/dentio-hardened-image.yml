@@ -54,3 +54,14 @@ jobs:
         run: |
           printf '## Published image\n\n' >> "$GITHUB_STEP_SUMMARY"
           printf '`ghcr.io/dentio-official/cliproxyapi@%s`\n' '${{ steps.build.outputs.digest }}' >> "$GITHUB_STEP_SUMMARY"
+
+      # The VM intentionally has no GitHub token. This source repository and
+      # its image contain no credentials, so the deployment consumes the
+      # digest anonymously rather than storing a registry secret on the VM.
+      - name: Make the non-secret image anonymously pullable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method PATCH \
+            "/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/cliproxyapi/visibility" \
+            -f visibility=public
