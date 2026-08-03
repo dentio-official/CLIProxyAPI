@@ -24,7 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends tzdata ca-certi
 
 RUN groupadd --system --gid 10001 cliproxy \
     && useradd --system --uid 10001 --gid cliproxy --no-create-home --shell /usr/sbin/nologin cliproxy \
-    && mkdir /CLIProxyAPI \
+    && mkdir -p /CLIProxyAPI /etc/cli-proxy-api \
     && chown cliproxy:cliproxy /CLIProxyAPI
 
 COPY --from=builder --chown=cliproxy:cliproxy ./app/CLIProxyAPI /CLIProxyAPI/CLIProxyAPI
