@@ -60,9 +60,9 @@ func (ts *ClaudeTokenStorage) SetMetadata(meta map[string]any) {
 }
 
 // SaveTokenToFile serializes the Claude token storage to a JSON file.
-// This method creates the necessary directory structure and writes the token
-// data in JSON format to the specified file path for persistent storage.
-// It merges any injected metadata into the top-level JSON object.
+// This method creates the necessary directory structure and atomically writes
+// a mode-0600 token file. It merges any injected metadata into the top-level
+// JSON object.
 //
 // Parameters:
 //   - authFilePath: The full path where the token file should be saved
@@ -77,15 +77,25 @@ func (ts *ClaudeTokenStorage) SaveTokenToFile(authFilePath string) error {
 	if err := os.MkdirAll(filepath.Dir(authFilePath), 0700); err != nil {
 		return fmt.Errorf("failed to create directory: %v", err)
 	}
-
-	// Create the token file
-	f, err := os.Create(authFilePath)
-	if err != nil {
-		return fmt.Errorf("failed to create token file: %w", err)
+	if err := os.Chmod(filepath.Dir(authFilePath), 0700); err != nil {
+		return fmt.Errorf("failed to protect token directory: %w", err)
 	}
+
+	// Write to a private temporary file in the target directory, then atomically
+	// replace the previous token. os.Create uses the process umask and can leave
+	// OAuth refresh tokens world-readable on first write.
+	temporaryToken, err := os.CreateTemp(filepath.Dir(authFilePath), ".claude-token-*")
+	if err != nil {
+		return fmt.Errorf("failed to create temporary token file: %w", err)
+	}
+	temporaryTokenPath := temporaryToken.Name()
 	defer func() {
-		_ = f.Close()
+		_ = temporaryToken.Close()
+		_ = os.Remove(temporaryTokenPath)
 	}()
+	if err := temporaryToken.Chmod(0600); err != nil {
+		return fmt.Errorf("failed to protect temporary token file: %w", err)
+	}
 
 	// Merge metadata using helper
 	data, errMerge := misc.MergeMetadata(ts, ts.Metadata)
@@ -93,9 +103,18 @@ func (ts *ClaudeTokenStorage) SaveTokenToFile(authFilePath string) error {
 		return fmt.Errorf("failed to merge metadata: %w", errMerge)
 	}
 
-	// Encode and write the token data as JSON
-	if err = json.NewEncoder(f).Encode(data); err != nil {
+	// Encode and write the token data as JSON.
+	if err = json.NewEncoder(temporaryToken).Encode(data); err != nil {
 		return fmt.Errorf("failed to write token to file: %w", err)
+	}
+	if err = temporaryToken.Sync(); err != nil {
+		return fmt.Errorf("failed to sync token file: %w", err)
+	}
+	if err = temporaryToken.Close(); err != nil {
+		return fmt.Errorf("failed to close token file: %w", err)
+	}
+	if err = os.Rename(temporaryTokenPath, authFilePath); err != nil {
+		return fmt.Errorf("failed to replace token file: %w", err)
 	}
 	return nil
 }
