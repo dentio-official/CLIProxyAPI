@@ -4,30 +4,54 @@ on:
   push:
     branches:
       - dentio/claude-lb-hardening
+  pull_request:
+    branches:
+      - dentio/claude-lb-hardening
   workflow_dispatch:
-
-permissions:
-  contents: read
-  packages: write
-  attestations: write
-  id-token: write
 
 concurrency:
   group: dentio-hardened-image-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  build:
+  test:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check out reviewed source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Set up patched Go toolchain
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.26.5"
+          cache: true
+
+      - name: Run unit and integration tests
+        run: go test ./...
+
+      - name: Reject reachable Go vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 ./...
+
+  build:
+    if: github.ref == 'refs/heads/dentio/claude-lb-hardening'
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
     steps:
       - name: Check out reviewed source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Sign in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -35,7 +59,7 @@ jobs:
 
       - name: Build and publish immutable AMD64 image
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           platforms: linux/amd64
@@ -51,6 +75,8 @@ jobs:
             ghcr.io/dentio-official/cliproxyapi:dentio-claude-lb-${{ github.sha }}
 
       - name: Write immutable digest to the workflow summary
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           printf '## Published image\n\n' >> "$GITHUB_STEP_SUMMARY"
-          printf '`ghcr.io/dentio-official/cliproxyapi@%s`\n' '${{ steps.build.outputs.digest }}' >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "\`ghcr.io/dentio-official/cliproxyapi@$IMAGE_DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
