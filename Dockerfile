@@ -1,5 +1,5 @@
-# Renovate/Dependabot is intentionally not allowed to float these tags. The
-# complete multi-architecture manifest was resolved on 2026-08-03.
+# Renovate/Dependabot is intentionally not allowed to float these tags. This
+# is the Go 1.26.5 multi-architecture manifest resolved on 2026-08-03.
 FROM golang:1.26-bookworm@sha256:1ecb7edf62a0408027bd5729dfd6b1b8766e578e8df93995b225dfd0944eb651 AS builder
 
 WORKDIR /app
