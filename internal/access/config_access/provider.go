@@ -5,27 +5,39 @@ import (
 	"net/http"
 	"strings"
 
+	namedkeys "github.com/router-for-me/CLIProxyAPI/v7/internal/access/named_keys"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v7/sdk/access"
 	sdkconfig "github.com/router-for-me/CLIProxyAPI/v7/sdk/config"
+	log "github.com/sirupsen/logrus"
 )
 
 // Register ensures the config-access provider is available to the access manager.
 func Register(cfg *sdkconfig.SDKConfig) {
 	if cfg == nil {
 		sdkaccess.UnregisterProvider(sdkaccess.AccessProviderTypeConfigAPIKey)
+		sdkaccess.UnregisterProvider(sdkaccess.AccessProviderTypeNamedAPIKey)
 		return
 	}
 
 	keys := normalizeKeys(cfg.APIKeys)
 	if len(keys) == 0 {
 		sdkaccess.UnregisterProvider(sdkaccess.AccessProviderTypeConfigAPIKey)
-		return
+	} else {
+		sdkaccess.RegisterProvider(
+			sdkaccess.AccessProviderTypeConfigAPIKey,
+			newProvider(sdkaccess.DefaultAccessProviderName, keys),
+		)
 	}
 
-	sdkaccess.RegisterProvider(
-		sdkaccess.AccessProviderTypeConfigAPIKey,
-		newProvider(sdkaccess.DefaultAccessProviderName, keys),
-	)
+	if !cfg.NamedAPIKeys.Enabled {
+		sdkaccess.UnregisterProvider(sdkaccess.AccessProviderTypeNamedAPIKey)
+		return
+	}
+	store, errOpen := namedkeys.Open(cfg.NamedAPIKeys.StorePath)
+	if errOpen != nil {
+		log.WithError(errOpen).Error("named API key store failed to load; authentication will fail closed")
+	}
+	sdkaccess.RegisterProvider(sdkaccess.AccessProviderTypeNamedAPIKey, namedkeys.NewProvider(store))
 }
 
 type provider struct {
