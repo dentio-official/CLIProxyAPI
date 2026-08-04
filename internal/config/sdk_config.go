@@ -51,6 +51,11 @@ type SDKConfig struct {
 	// APIKeys is a list of keys for authenticating clients to this proxy server.
 	APIKeys []string `yaml:"api-keys" json:"api-keys"`
 
+	// NamedAPIKeys enables a file-backed client key store. The store persists only
+	// SHA-256 digests of generated high-entropy keys and supports named lifecycle
+	// management without exposing existing secrets.
+	NamedAPIKeys NamedAPIKeyConfig `yaml:"named-api-keys" json:"named-api-keys"`
+
 	// PassthroughHeaders controls whether upstream response headers are forwarded to downstream clients.
 	// Default is false (disabled).
 	PassthroughHeaders bool `yaml:"passthrough-headers" json:"passthrough-headers"`
@@ -61,6 +66,12 @@ type SDKConfig struct {
 	// NonStreamKeepAliveInterval controls how often blank lines are emitted for non-streaming responses.
 	// <= 0 disables keep-alives. Value is in seconds.
 	NonStreamKeepAliveInterval int `yaml:"nonstream-keepalive-interval,omitempty" json:"nonstream-keepalive-interval,omitempty"`
+}
+
+// NamedAPIKeyConfig configures the optional file-backed named client key store.
+type NamedAPIKeyConfig struct {
+	Enabled   bool   `yaml:"enabled" json:"enabled"`
+	StorePath string `yaml:"store-path" json:"store-path"`
 }
 
 // ClaudeCodeConfig configures Claude Code compatibility behavior.

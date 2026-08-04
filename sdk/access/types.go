@@ -27,9 +27,13 @@ type AccessProvider struct {
 const (
 	// AccessProviderTypeConfigAPIKey is the built-in provider validating inline API keys.
 	AccessProviderTypeConfigAPIKey = "config-api-key"
+	// AccessProviderTypeNamedAPIKey is the built-in provider validating hashed named API keys.
+	AccessProviderTypeNamedAPIKey = "named-api-key"
 
 	// DefaultAccessProviderName is applied when no provider name is supplied.
 	DefaultAccessProviderName = "config-inline"
+	// NamedAPIKeyAccessProviderName identifies the file-backed named API key provider.
+	NamedAPIKeyAccessProviderName = "named-api-keys"
 )
 
 // MakeInlineAPIKeyProvider constructs an inline API key provider configuration.
