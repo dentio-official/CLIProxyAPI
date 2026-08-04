@@ -2,15 +2,18 @@ package keyadmin
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	namedkeys "github.com/router-for-me/CLIProxyAPI/v7/internal/access/named_keys"
+	coreusage "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/usage"
 )
 
 func TestDashboardIsLoopbackHostOnly(t *testing.T) {
@@ -29,7 +32,7 @@ func TestDashboardIsLoopbackHostOnly(t *testing.T) {
 	if localResponse.Code != http.StatusOK {
 		t.Fatalf("local dashboard status = %d, want 200", localResponse.Code)
 	}
-	if !strings.Contains(localResponse.Body.String(), "Claude-LB employee keys") {
+	if !strings.Contains(localResponse.Body.String(), "Claude-LB dashboard") {
 		t.Fatal("dashboard HTML is missing its title")
 	}
 	if strings.Contains(localResponse.Body.String(), "https://") || strings.Contains(localResponse.Body.String(), "http://") {
@@ -102,6 +105,61 @@ func TestDashboardRejectsCrossOriginMutation(t *testing.T) {
 	response := performJSON(engine, http.MethodPost, BasePath+"/api/keys", []byte(`{"name":"Mallory","email":"mallory@dentio.com"}`), "https://attacker.example")
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("cross-origin create status = %d, want 403", response.Code)
+	}
+}
+
+type staticQuotaSource struct{ snapshot quotaSnapshot }
+
+func (s staticQuotaSource) Snapshot(context.Context) quotaSnapshot { return s.snapshot }
+
+func TestDashboardReturnsQuotaAndEmployeeUsageSnapshots(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	directory := t.TempDir()
+	store, errOpen := namedkeys.Open(filepath.Join(directory, "keys.json"))
+	if errOpen != nil {
+		t.Fatalf("Open() error = %v", errOpen)
+	}
+	key, secret, errCreate := store.Create("Grace Hopper", "grace@dentio.com")
+	if errCreate != nil {
+		t.Fatalf("Create() error = %v", errCreate)
+	}
+	usageStore, errUsageStore := namedkeys.OpenUsageStore(filepath.Join(directory, "usage.json"))
+	if errUsageStore != nil {
+		t.Fatalf("OpenUsageStore() error = %v", errUsageStore)
+	}
+	usageStore.HandleUsage(context.Background(), coreusage.Record{
+		Provider: "claude", Model: "claude-sonnet-4-5", APIKey: "named:" + key.ID, RequestedAt: time.Now().UTC(),
+		Detail: coreusage.Detail{InputTokens: 8, OutputTokens: 2, TotalTokens: 10},
+	})
+
+	resetAt := "2026-08-05T10:00:00Z"
+	quotas := staticQuotaSource{snapshot: quotaSnapshot{
+		FetchedAt: "2026-08-04T10:00:00Z",
+		Accounts: []quotaAccount{{
+			ID: "safe-index", Label: "claude@dentio.com", State: "active",
+			Windows: []quotaWindow{{ID: "five_hour", Label: "5-hour limit", Utilization: 25, Remaining: 75, ResetsAt: &resetAt}},
+		}},
+	}}
+	engine := gin.New()
+	New(store, WithEmployeeUsage(usageStore), func(handler *Handler) { handler.quotas = quotas }).Register(engine)
+
+	quotaRequest := httptest.NewRequest(http.MethodGet, "http://localhost:8318"+BasePath+"/api/quotas", nil)
+	quotaResponse := httptest.NewRecorder()
+	engine.ServeHTTP(quotaResponse, quotaRequest)
+	if quotaResponse.Code != http.StatusOK || !strings.Contains(quotaResponse.Body.String(), `"remaining":75`) {
+		t.Fatalf("quota response = %d %s", quotaResponse.Code, quotaResponse.Body.String())
+	}
+
+	usageRequest := httptest.NewRequest(http.MethodGet, "http://localhost:8318"+BasePath+"/api/usage", nil)
+	usageResponse := httptest.NewRecorder()
+	engine.ServeHTTP(usageResponse, usageRequest)
+	if usageResponse.Code != http.StatusOK || !strings.Contains(usageResponse.Body.String(), `"requests":1`) {
+		t.Fatalf("usage response = %d %s", usageResponse.Code, usageResponse.Body.String())
+	}
+	for _, responseBody := range []string{quotaResponse.Body.String(), usageResponse.Body.String()} {
+		if strings.Contains(responseBody, secret) {
+			t.Fatal("dashboard aggregate response leaked a named employee key")
+		}
 	}
 }
 

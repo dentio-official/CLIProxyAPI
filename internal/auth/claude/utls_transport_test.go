@@ -163,7 +163,7 @@ func TestClaudeOAuthRequestHeaderOrderMatchesNative220Capture(t *testing.T) {
 	t.Parallel()
 
 	wantRefresh := []string{"Accept", "Content-Type", "User-Agent", "Content-Length", "Accept-Encoding", "Host", "Connection"}
-	wantProfile := []string{"Accept", "Content-Type", "Authorization", "Cache-Control", "User-Agent", "Accept-Encoding", "Host", "Connection"}
+	wantProfile := []string{"Accept", "Content-Type", "Authorization", "Cache-Control", "Anthropic-Beta", "User-Agent", "Accept-Encoding", "Host", "Connection"}
 	if got := claudeOAuthRequestHeaderOrder("POST", "/v1/oauth/token"); !reflect.DeepEqual(got, wantRefresh) {
 		t.Fatalf("refresh header order = %v, want %v", got, wantRefresh)
 	}
@@ -173,6 +173,9 @@ func TestClaudeOAuthRequestHeaderOrderMatchesNative220Capture(t *testing.T) {
 	// The claude_cli roles companion lookup uses the same authenticated Axios GET shape.
 	if got := claudeOAuthRequestHeaderOrder("GET", "/api/oauth/claude_cli/roles"); !reflect.DeepEqual(got, wantProfile) {
 		t.Fatalf("roles header order = %v, want %v", got, wantProfile)
+	}
+	if got := claudeOAuthRequestHeaderOrder("GET", "/api/oauth/usage"); !reflect.DeepEqual(got, wantProfile) {
+		t.Fatalf("usage header order = %v, want %v", got, wantProfile)
 	}
 	// The authorization-code exchange is a POST and keeps the JSON-body order.
 	if got := claudeOAuthRequestHeaderOrder("POST", "/api/oauth/profile"); !reflect.DeepEqual(got, wantRefresh) {

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Dentio Claude-LB employee keys</title>
+  <title>Dentio Claude-LB dashboard</title>
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -11,17 +11,69 @@
     <header class="masthead">
       <div>
         <p class="eyebrow">Dentio internal tools</p>
-        <h1>Claude-LB employee keys</h1>
-        <p class="lede">Issue one named key per authorized employee. Existing secrets cannot be retrieved.</p>
+        <h1>Claude-LB dashboard</h1>
+        <p class="lede">Live subscription capacity, employee usage, and named access for the Dentio Claude pool.</p>
       </div>
-      <div class="count" aria-live="polite">
-        <span id="active-count">—</span>
-        <small>active keys</small>
+      <div class="masthead-actions">
+        <div class="count" aria-live="polite">
+          <span id="active-count">—</span>
+          <small>active keys</small>
+        </div>
+        <button id="refresh" class="secondary" type="button">Refresh dashboard</button>
       </div>
     </header>
 
+    <div id="status" role="status" aria-live="polite"></div>
+
+    <section class="panel" aria-labelledby="quota-heading">
+      <div class="section-heading">
+        <div>
+          <p class="section-kicker">Anthropic subscription pool</p>
+          <h2 id="quota-heading">Capacity remaining</h2>
+          <p>Reported directly by Anthropic for each pooled Claude account.</p>
+        </div>
+        <p id="quota-updated" class="updated-at"></p>
+      </div>
+      <div id="quota-cards" class="quota-grid" aria-live="polite"></div>
+      <div id="quota-empty" class="empty" hidden>No Claude OAuth accounts are available.</div>
+    </section>
+
+    <section class="panel" aria-labelledby="usage-heading">
+      <div class="section-heading">
+        <div>
+          <p class="section-kicker">Named employee keys</p>
+          <h2 id="usage-heading">Employee usage</h2>
+          <p>Sanitized proxy aggregates. Cache tokens are included in input totals.</p>
+        </div>
+        <div class="period-picker" role="group" aria-label="Employee usage period">
+          <button type="button" class="period-button" data-period="last_24_hours">24h</button>
+          <button type="button" class="period-button active" data-period="last_7_days">7d</button>
+          <button type="button" class="period-button" data-period="last_30_days">30d</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="usage-table">
+          <thead>
+            <tr>
+              <th>Employee</th>
+              <th>Requests</th>
+              <th>Failures</th>
+              <th>Input</th>
+              <th>Output</th>
+              <th>Cache read</th>
+              <th>Models</th>
+              <th>Last used</th>
+            </tr>
+          </thead>
+          <tbody id="usage-body"></tbody>
+        </table>
+      </div>
+      <div id="usage-empty" class="empty" hidden>No employee usage has been recorded for this period.</div>
+    </section>
+
     <section class="panel create-panel" aria-labelledby="create-heading">
       <div>
+        <p class="section-kicker">Access administration</p>
         <h2 id="create-heading">Issue employee key</h2>
         <p>The complete key is shown once after creation.</p>
       </div>
@@ -41,12 +93,11 @@
     <section class="panel" aria-labelledby="keys-heading">
       <div class="section-heading">
         <div>
+          <p class="section-kicker">Credential lifecycle</p>
           <h2 id="keys-heading">Employee access</h2>
           <p>Rotate a key if it may have been exposed. Revoke it when access ends.</p>
         </div>
-        <button id="refresh" class="secondary" type="button">Refresh</button>
       </div>
-      <div id="status" role="status" aria-live="polite"></div>
       <div class="table-wrap">
         <table>
           <thead>
@@ -61,7 +112,7 @@
           <tbody id="keys-body"></tbody>
         </table>
       </div>
-      <div id="empty-state" class="empty" hidden>No employee keys have been created yet.</div>
+      <div id="keys-empty" class="empty" hidden>No employee keys have been created yet.</div>
     </section>
   </main>
 

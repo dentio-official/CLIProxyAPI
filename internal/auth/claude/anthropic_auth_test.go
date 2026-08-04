@@ -515,6 +515,53 @@ func TestFetchOAuthProfile(t *testing.T) {
 	}
 }
 
+func TestFetchOAuthUsage(t *testing.T) {
+	auth := &ClaudeAuth{
+		httpClient: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method != http.MethodGet || req.URL.String() != UsageURL {
+					t.Fatalf("usage request = %s %s, want GET %s", req.Method, req.URL, UsageURL)
+				}
+				if got := req.Header.Get("Authorization"); got != "Bearer test-access" {
+					t.Fatalf("Authorization = %q, want bearer token", got)
+				}
+				if got := req.Header.Get("Anthropic-Beta"); got != OAuthBetaHeader {
+					t.Fatalf("Anthropic-Beta = %q, want %q", got, OAuthBetaHeader)
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body: io.NopCloser(strings.NewReader(`{
+						"five_hour":{"utilization":42.5,"resets_at":"2026-08-04T12:30:00Z"},
+						"seven_day":{"utilization":73,"resets_at":"2026-08-08T09:00:00Z"},
+						"seven_day_opus":null,
+						"limits":[{
+							"kind":"weekly_scoped","group":"weekly","percent":18,
+							"resets_at":"2026-08-09T09:00:00Z","is_active":true,
+							"scope":{"model":{"id":"claude-fable","display_name":"Fable"}}
+						}]
+					}`)),
+					Header:  make(http.Header),
+					Request: req,
+				}, nil
+			}),
+		},
+	}
+
+	result, errUsage := auth.FetchOAuthUsage(context.Background(), "test-access")
+	if errUsage != nil {
+		t.Fatalf("FetchOAuthUsage() error = %v", errUsage)
+	}
+	if result.FiveHour == nil || result.FiveHour.Utilization == nil || *result.FiveHour.Utilization != 42.5 {
+		t.Fatalf("five-hour usage = %#v, want 42.5%%", result.FiveHour)
+	}
+	if result.SevenDay == nil || result.SevenDay.ResetsAt == nil || *result.SevenDay.ResetsAt != "2026-08-08T09:00:00Z" {
+		t.Fatalf("seven-day usage = %#v, want reset timestamp", result.SevenDay)
+	}
+	if len(result.Limits) != 1 || result.Limits[0].Scope.Model.DisplayName != "Fable" || result.Limits[0].Percent == nil || *result.Limits[0].Percent != 18 {
+		t.Fatalf("scoped limits = %#v, want Fable at 18%%", result.Limits)
+	}
+}
+
 func TestUpdateTokenStoragePreservesAccountWhenRefreshOmitsIt(t *testing.T) {
 	storage := &ClaudeTokenStorage{
 		Email:            "user@example.com",

@@ -30,6 +30,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/api/handlers/openai"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/executor"
+	coreusage "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/usage"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
 	log "github.com/sirupsen/logrus"
 )
@@ -54,7 +55,16 @@ func (s *Server) setupRoutes() {
 
 	s.engine.GET("/management.html", s.serveManagementControlPanel)
 	if store := namedKeyStore(s.accessManager); store != nil {
-		keyadmin.New(store).Register(s.engine)
+		usageStore, errUsageStore := namedkeys.OpenUsageStore(namedkeys.UsageStorePath(store.Path()))
+		if errUsageStore != nil {
+			log.WithError(errUsageStore).Error("named employee usage store failed to load; usage dashboard will be unavailable")
+		}
+		coreusage.RegisterNamedPlugin("dentio:named-key-usage", usageStore)
+		keyadmin.New(
+			store,
+			keyadmin.WithClaudeQuotas(s.handlers.AuthManager, s.cfg),
+			keyadmin.WithEmployeeUsage(usageStore),
+		).Register(s.engine)
 	}
 	openaiHandlers := openai.NewOpenAIAPIHandler(s.handlers)
 	geminiHandlers := gemini.NewGeminiAPIHandler(s.handlers)

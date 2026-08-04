@@ -27,12 +27,14 @@ const (
 	TokenURL        = "https://platform.claude.com/v1/oauth/token"
 	RefreshTokenURL = "https://platform.claude.com/v1/oauth/token"
 	ProfileURL      = "https://api.anthropic.com/api/oauth/profile"
+	UsageURL        = "https://api.anthropic.com/api/oauth/usage"
 	// RolesURL is the claude_cli role endpoint the native client queries right
 	// after a successful token exchange, alongside the profile lookup.
 	RolesURL         = "https://api.anthropic.com/api/oauth/claude_cli/roles"
 	ClientID         = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 	RedirectURI      = "http://localhost:54545/callback"
 	ClaudeOAuthScope = "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"
+	OAuthBetaHeader  = "oauth-2025-04-20"
 
 	claudeRefreshMinBackoff       = 5 * time.Second
 	claudeRefreshMaxBackoff       = 5 * time.Minute
@@ -164,6 +166,40 @@ type OAuthProfile struct {
 	} `json:"organization"`
 }
 
+// OAuthUsageWindow is one utilization window returned by Anthropic's OAuth
+// subscription usage endpoint. Utilization is a percentage in the range 0-100.
+type OAuthUsageWindow struct {
+	Utilization *float64 `json:"utilization"`
+	ResetsAt    *string  `json:"resets_at"`
+}
+
+// OAuthUsageLimit is the newer model-scoped quota representation returned in
+// addition to the legacy seven_day_* fields.
+type OAuthUsageLimit struct {
+	Kind     string   `json:"kind"`
+	Group    string   `json:"group"`
+	Percent  *float64 `json:"percent"`
+	ResetsAt *string  `json:"resets_at"`
+	IsActive *bool    `json:"is_active"`
+	Scope    struct {
+		Model struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+		} `json:"model"`
+	} `json:"scope"`
+}
+
+// OAuthUsage is the bounded subset of Anthropic's subscription usage response
+// that Claude-LB exposes as sanitized dashboard percentages and reset times.
+type OAuthUsage struct {
+	FiveHour                *OAuthUsageWindow `json:"five_hour"`
+	SevenDay                *OAuthUsageWindow `json:"seven_day"`
+	SevenDayOpus            *OAuthUsageWindow `json:"seven_day_opus"`
+	SevenDaySonnet          *OAuthUsageWindow `json:"seven_day_sonnet"`
+	SevenDayOverageIncluded *OAuthUsageWindow `json:"seven_day_overage_included"`
+	Limits                  []OAuthUsageLimit `json:"limits"`
+}
+
 // ClaudeAuth handles Anthropic OAuth2 authentication flow.
 // It provides methods for generating authorization URLs, exchanging codes for tokens,
 // and refreshing expired tokens using PKCE for enhanced security.
@@ -237,6 +273,9 @@ func (o *ClaudeAuth) fetchOAuthControlPlaneJSON(ctx context.Context, endpoint, a
 	applyClaudeOAuthAxiosHeaders(req)
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Cache-Control", "no-cache")
+	if endpoint == UsageURL {
+		req.Header.Set("Anthropic-Beta", OAuthBetaHeader)
+	}
 
 	resp, errDo := o.httpClient.Do(req)
 	if errDo != nil {
@@ -255,6 +294,20 @@ func (o *ClaudeAuth) fetchOAuthControlPlaneJSON(ctx context.Context, endpoint, a
 		return nil, fmt.Errorf("fetch Claude OAuth %s failed with status %d", label, resp.StatusCode)
 	}
 	return body, nil
+}
+
+// FetchOAuthUsage retrieves the subscription quota windows associated with an
+// OAuth access token. It never persists or returns the access token.
+func (o *ClaudeAuth) FetchOAuthUsage(ctx context.Context, accessToken string) (*OAuthUsage, error) {
+	body, errFetch := o.fetchOAuthControlPlaneJSON(ctx, UsageURL, accessToken, "usage")
+	if errFetch != nil {
+		return nil, errFetch
+	}
+	var usage OAuthUsage
+	if errUnmarshal := json.Unmarshal(body, &usage); errUnmarshal != nil {
+		return nil, fmt.Errorf("parse Claude OAuth usage response: %w", errUnmarshal)
+	}
+	return &usage, nil
 }
 
 // FetchOAuthProfile retrieves the account identity associated with an OAuth access token.
