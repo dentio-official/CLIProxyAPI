@@ -23,8 +23,6 @@ const (
 	defaultClaudeFingerprintUserAgent      = "claude-cli/2.1.220 (external, cli)"
 	defaultClaudeFingerprintPackageVersion = "0.94.0"
 	defaultClaudeFingerprintRuntimeVersion = "v26.3.0"
-	defaultClaudeFingerprintOS             = "MacOS"
-	defaultClaudeFingerprintArch           = "arm64"
 	claudeDeviceProfileTTL                 = 7 * 24 * time.Hour
 	claudeDeviceProfileLockTTL             = 5 * time.Second
 	claudeDeviceProfileCleanupPeriod       = time.Hour
@@ -142,8 +140,11 @@ func defaultClaudeDeviceProfile(cfg *config.Config) ClaudeDeviceProfile {
 		UserAgent:      hdrDefault(hd.UserAgent, defaultClaudeFingerprintUserAgent),
 		PackageVersion: hdrDefault(hd.PackageVersion, defaultClaudeFingerprintPackageVersion),
 		RuntimeVersion: hdrDefault(hd.RuntimeVersion, defaultClaudeFingerprintRuntimeVersion),
-		OS:             hdrDefault(hd.OS, defaultClaudeFingerprintOS),
-		Arch:           hdrDefault(hd.Arch, defaultClaudeFingerprintArch),
+		// An unset override describes the process that actually sends the
+		// upstream request. A hard-coded macOS/arm64 fallback made the Linux
+		// container misstate its platform and caused platform-dependent tests.
+		OS:   hdrDefault(hd.OS, mapStainlessOS()),
+		Arch: hdrDefault(hd.Arch, mapStainlessArch()),
 	}
 	if version, ok := parseClaudeCLIVersion(profile.UserAgent); ok {
 		profile.version = version

@@ -199,8 +199,8 @@ func TestResolveClaudeDeviceProfileRequiredHomeReadWithoutCandidate(t *testing.T
 	if profile.UserAgent != defaultClaudeFingerprintUserAgent {
 		t.Fatalf("UserAgent = %q, want local baseline %q for unmeasured cached profile", profile.UserAgent, defaultClaudeFingerprintUserAgent)
 	}
-	if profile.OS != defaultClaudeFingerprintOS || profile.Arch != defaultClaudeFingerprintArch {
-		t.Fatalf("platform = %s/%s, want baseline pinned %s/%s", profile.OS, profile.Arch, defaultClaudeFingerprintOS, defaultClaudeFingerprintArch)
+	if profile.OS != mapStainlessOS() || profile.Arch != mapStainlessArch() {
+		t.Fatalf("platform = %s/%s, want runtime %s/%s", profile.OS, profile.Arch, mapStainlessOS(), mapStainlessArch())
 	}
 	if client.expireCount != 1 || client.lastExpireTTL != claudeDeviceProfileTTL {
 		t.Fatalf("KVExpire count/ttl = %d/%v, want 1/%v", client.expireCount, client.lastExpireTTL, claudeDeviceProfileTTL)
