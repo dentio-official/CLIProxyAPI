@@ -42,7 +42,9 @@ api-keys:
   - "your-api-key-3"
 
 # Optional named client keys. Generated secrets are shown once; only SHA-256
-# digests and employee metadata are retained in the protected store file.
+# digests and employee metadata are retained in the protected store file. When
+# enabled, the narrow dashboard writes bounded 30-day aggregate counters to a
+# protected sibling file ending in -usage.json; raw requests are never stored.
 # named-api-keys:
 #   enabled: false
 #   store-path: "./auths/named-api-keys.json"

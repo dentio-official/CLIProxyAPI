@@ -8,9 +8,12 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	namedkeys "github.com/router-for-me/CLIProxyAPI/v7/internal/access/named_keys"
+	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -19,14 +22,39 @@ const BasePath = "/dentio/employee-keys"
 //go:embed assets/index.html assets/app.css assets/app.js
 var assets embed.FS
 
-// Handler exposes only named client-key lifecycle operations. It has no access
-// to provider OAuth files or the general proxy configuration.
+// Handler exposes named client-key lifecycle operations plus sanitized account
+// quota and aggregate employee usage snapshots. It never exposes credential
+// files, raw OAuth tokens or the general proxy configuration.
 type Handler struct {
-	store *namedkeys.Store
+	store      *namedkeys.Store
+	usageStore *namedkeys.UsageStore
+	quotas     quotaSource
 }
 
-func New(store *namedkeys.Store) *Handler {
-	return &Handler{store: store}
+type Option func(*Handler)
+
+// WithClaudeQuotas enables server-side subscription quota polling.
+func WithClaudeQuotas(manager *coreauth.Manager, cfg *config.Config) Option {
+	return func(handler *Handler) {
+		if manager != nil {
+			handler.quotas = newClaudeQuotaSource(manager, cfg)
+		}
+	}
+}
+
+// WithEmployeeUsage enables sanitized rolling aggregates for named keys.
+func WithEmployeeUsage(store *namedkeys.UsageStore) Option {
+	return func(handler *Handler) { handler.usageStore = store }
+}
+
+func New(store *namedkeys.Store, options ...Option) *Handler {
+	handler := &Handler{store: store}
+	for _, option := range options {
+		if option != nil {
+			option(handler)
+		}
+	}
+	return handler
 }
 
 func (h *Handler) Register(engine *gin.Engine) {
@@ -40,9 +68,39 @@ func (h *Handler) Register(engine *gin.Engine) {
 	group.GET("/app.css", h.asset("assets/app.css", "text/css; charset=utf-8"))
 	group.GET("/app.js", h.asset("assets/app.js", "text/javascript; charset=utf-8"))
 	group.GET("/api/keys", h.list)
+	group.GET("/api/quotas", h.listQuotas)
+	group.GET("/api/usage", h.listUsage)
 	group.POST("/api/keys", h.create)
 	group.POST("/api/keys/:id/rotate", h.rotate)
 	group.DELETE("/api/keys/:id", h.revoke)
+}
+
+func (h *Handler) listQuotas(c *gin.Context) {
+	if h.quotas == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Claude quota data is unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, h.quotas.Snapshot(c.Request.Context()))
+}
+
+func (h *Handler) listUsage(c *gin.Context) {
+	if h.usageStore == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Employee usage data is unavailable"})
+		return
+	}
+	keys, errList := h.store.List()
+	if errList != nil {
+		log.WithError(errList).Error("list named employee keys for usage dashboard")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Employee key store is unavailable"})
+		return
+	}
+	snapshot, errSnapshot := h.usageStore.Snapshot(keys, time.Now().UTC())
+	if errSnapshot != nil {
+		log.WithError(errSnapshot).Error("read named employee usage aggregates")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Employee usage data is unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"employees": snapshot, "generated_at": time.Now().UTC().Format(time.RFC3339)})
 }
 
 func localDashboardOnly() gin.HandlerFunc {
