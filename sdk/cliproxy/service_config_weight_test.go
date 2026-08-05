@@ -19,6 +19,34 @@ func TestWeightedRoundRobinRoutingSelector(t *testing.T) {
 	}
 }
 
+func TestResetDrainRoutingSelector(t *testing.T) {
+	for _, input := range []string{"reset-drain", "resetdrain", "edf"} {
+		state := normalizedRoutingRuntimeState(&internalconfig.Config{
+			SDKConfig: internalconfig.SDKConfig{ProxyURL: " http://proxy.example "},
+			Routing:   internalconfig.RoutingConfig{Strategy: input},
+		})
+		if state.strategy != "reset-drain" {
+			t.Fatalf("strategy for %q = %q, want reset-drain", input, state.strategy)
+		}
+		if state.proxyURL != "http://proxy.example" {
+			t.Fatalf("proxy URL for %q = %q, want trimmed proxy URL", input, state.proxyURL)
+		}
+		if _, ok := newRoutingSelector(state).(*coreauth.ClaudeResetDrainSelector); !ok {
+			t.Fatalf("selector type for %q = %T, want *auth.ClaudeResetDrainSelector", input, newRoutingSelector(state))
+		}
+	}
+}
+
+func TestResetDrainRoutingSelectorPreservesSessionAffinity(t *testing.T) {
+	selector := newRoutingSelector(routingRuntimeState{
+		strategy:        "reset-drain",
+		sessionAffinity: true,
+	})
+	if _, ok := selector.(*coreauth.SessionAffinitySelector); !ok {
+		t.Fatalf("selector type = %T, want *auth.SessionAffinitySelector", selector)
+	}
+}
+
 func TestServiceRejectsInvalidCredentialWeightConfigCommit(t *testing.T) {
 	originalCfg := &internalconfig.Config{}
 	service := &Service{cfg: originalCfg}
