@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -64,6 +65,7 @@ func (s *Server) setupRoutes() {
 			store,
 			keyadmin.WithClaudeQuotas(s.handlers.AuthManager, s.cfg),
 			keyadmin.WithEmployeeUsage(usageStore),
+			keyadmin.WithInternalToolsUsageTokenFile(os.Getenv("DENTIO_INTERNAL_TOOLS_USAGE_TOKEN_FILE")),
 		).Register(s.engine)
 	}
 	openaiHandlers := openai.NewOpenAIAPIHandler(s.handlers)

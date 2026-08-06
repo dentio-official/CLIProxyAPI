@@ -1,14 +1,19 @@
 package keyadmin
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	namedkeys "github.com/router-for-me/CLIProxyAPI/v7/internal/access/named_keys"
@@ -17,7 +22,15 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-const BasePath = "/dentio/employee-keys"
+const (
+	BasePath                   = "/dentio/employee-keys"
+	InternalToolsUsagePath     = "/dentio/internal-tools/usage"
+	collectorTokenMaxFileBytes = 4096
+	collectorTokenMinLength    = 32
+	collectorTokenMaxLength    = 1024
+	collectorMaxAPIKeys        = 500
+	collectorMaxQuotaWindows   = 16
+)
 
 //go:embed assets/index.html assets/app.css assets/app.js
 var assets embed.FS
@@ -26,9 +39,10 @@ var assets embed.FS
 // quota and aggregate employee usage snapshots. It never exposes credential
 // files, raw OAuth tokens or the general proxy configuration.
 type Handler struct {
-	store      *namedkeys.Store
-	usageStore *namedkeys.UsageStore
-	quotas     quotaSource
+	store              *namedkeys.Store
+	usageStore         *namedkeys.UsageStore
+	quotas             quotaSource
+	collectorTokenFile string
 }
 
 type Option func(*Handler)
@@ -45,6 +59,12 @@ func WithClaudeQuotas(manager *coreauth.Manager, cfg *config.Config) Option {
 // WithEmployeeUsage enables sanitized rolling aggregates for named keys.
 func WithEmployeeUsage(store *namedkeys.UsageStore) Option {
 	return func(handler *Handler) { handler.usageStore = store }
+}
+
+// WithInternalToolsUsageTokenFile enables the exact read-only collector route
+// using a dedicated bearer credential loaded from the configured file.
+func WithInternalToolsUsageTokenFile(path string) Option {
+	return func(handler *Handler) { handler.collectorTokenFile = strings.TrimSpace(path) }
 }
 
 func New(store *namedkeys.Store, options ...Option) *Handler {
@@ -73,6 +93,191 @@ func (h *Handler) Register(engine *gin.Engine) {
 	group.POST("/api/keys", h.create)
 	group.POST("/api/keys/:id/rotate", h.rotate)
 	group.DELETE("/api/keys/:id", h.revoke)
+	if h.collectorTokenFile != "" {
+		engine.GET(InternalToolsUsagePath, h.requireCollectorToken(), h.internalToolsUsage)
+	}
+}
+
+type internalToolsUsageResponse struct {
+	SchemaVersion int                         `json:"schema_version"`
+	Provider      string                      `json:"provider"`
+	GeneratedAt   string                      `json:"generated_at"`
+	Accounts      []internalToolsUsageAccount `json:"accounts"`
+	APIKeys       []internalToolsUsageAPIKey  `json:"api_keys"`
+}
+
+type internalToolsUsageAccount struct {
+	Name    string                          `json:"name"`
+	Status  string                          `json:"status"`
+	Windows []internalToolsUsageQuotaWindow `json:"windows"`
+}
+
+type internalToolsUsageQuotaWindow struct {
+	ID               string  `json:"id"`
+	Label            string  `json:"label"`
+	UsedPercent      float64 `json:"used_percent"`
+	RemainingPercent float64 `json:"remaining_percent"`
+	ResetsAt         *string `json:"resets_at,omitempty"`
+}
+
+type internalToolsUsageAPIKey struct {
+	ID         string                     `json:"id"`
+	Name       string                     `json:"name"`
+	Email      string                     `json:"email"`
+	Status     string                     `json:"status"`
+	LastUsedAt *time.Time                 `json:"last_used_at,omitempty"`
+	Usage      []internalToolsUsagePeriod `json:"usage"`
+}
+
+type internalToolsUsagePeriod struct {
+	Period                string `json:"period"`
+	Requests              int64  `json:"requests"`
+	Failures              int64  `json:"failures"`
+	InputTokens           int64  `json:"input_tokens"`
+	OutputTokens          int64  `json:"output_tokens"`
+	CachedInputTokens     int64  `json:"cached_input_tokens"`
+	CacheWriteInputTokens int64  `json:"cache_write_input_tokens"`
+	TotalTokens           int64  `json:"total_tokens"`
+}
+
+func (h *Handler) internalToolsUsage(c *gin.Context) {
+	if h.quotas == nil || h.usageStore == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Usage collector unavailable"})
+		return
+	}
+	keys, errList := h.store.List()
+	if errList != nil {
+		log.WithError(errList).Error("read named employee metadata for Internal Tools usage collector")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Usage collector unavailable"})
+		return
+	}
+	if len(keys) > collectorMaxAPIKeys {
+		keys = keys[:collectorMaxAPIKeys]
+	}
+	now := time.Now().UTC()
+	employees, errSnapshot := h.usageStore.Snapshot(keys, now)
+	if errSnapshot != nil {
+		log.WithError(errSnapshot).Error("read employee aggregates for Internal Tools usage collector")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Usage collector unavailable"})
+		return
+	}
+	quotaSnapshot := h.quotas.Snapshot(c.Request.Context())
+	accounts := make([]internalToolsUsageAccount, 0, len(quotaSnapshot.Accounts))
+	for _, account := range quotaSnapshot.Accounts {
+		accountWindows := account.Windows
+		if len(accountWindows) > collectorMaxQuotaWindows {
+			accountWindows = accountWindows[:collectorMaxQuotaWindows]
+		}
+		windows := make([]internalToolsUsageQuotaWindow, 0, len(accountWindows))
+		for _, window := range accountWindows {
+			windows = append(windows, internalToolsUsageQuotaWindow{
+				ID:               window.ID,
+				Label:            window.Label,
+				UsedPercent:      window.Utilization,
+				RemainingPercent: window.Remaining,
+				ResetsAt:         window.ResetsAt,
+			})
+		}
+		accounts = append(accounts, internalToolsUsageAccount{
+			Name:    account.Label,
+			Status:  account.State,
+			Windows: windows,
+		})
+	}
+	apiKeys := make([]internalToolsUsageAPIKey, 0, len(employees))
+	for _, employee := range employees {
+		status := "active"
+		if employee.RevokedAt != nil {
+			status = "revoked"
+		}
+		apiKeys = append(apiKeys, internalToolsUsageAPIKey{
+			ID:         employee.KeyID,
+			Name:       employee.Name,
+			Email:      employee.Email,
+			Status:     status,
+			LastUsedAt: employee.LastUsedAt,
+			Usage: []internalToolsUsagePeriod{
+				internalToolsPeriod("24h", employee.Periods.Last24Hours),
+				internalToolsPeriod("7d", employee.Periods.Last7Days),
+				internalToolsPeriod("30d", employee.Periods.Last30Days),
+			},
+		})
+	}
+	c.JSON(http.StatusOK, internalToolsUsageResponse{
+		SchemaVersion: 1,
+		Provider:      "claude",
+		GeneratedAt:   now.Format(time.RFC3339),
+		Accounts:      accounts,
+		APIKeys:       apiKeys,
+	})
+}
+
+func internalToolsPeriod(period string, counters namedkeys.UsageCounters) internalToolsUsagePeriod {
+	return internalToolsUsagePeriod{
+		Period:                period,
+		Requests:              counters.Requests,
+		Failures:              counters.Failures,
+		InputTokens:           counters.InputTokens,
+		OutputTokens:          counters.OutputTokens,
+		CachedInputTokens:     counters.CacheReadTokens,
+		CacheWriteInputTokens: counters.CacheWriteTokens,
+		TotalTokens:           counters.InputTokens + counters.OutputTokens,
+	}
+}
+
+func (h *Handler) requireCollectorToken() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		c.Header("Referrer-Policy", "no-referrer")
+		c.Header("X-Content-Type-Options", "nosniff")
+		expected, errRead := readCollectorToken(h.collectorTokenFile)
+		if errRead != nil {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "Usage collector unavailable"})
+			return
+		}
+		provided := bearerToken(c.GetHeader("Authorization"))
+		if !constantTimeTokenEqual(expected, provided) || provided == "" {
+			c.Header("WWW-Authenticate", "Bearer")
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+			return
+		}
+		c.Next()
+	}
+}
+
+func readCollectorToken(path string) (string, error) {
+	file, errOpen := os.Open(path)
+	if errOpen != nil {
+		return "", errors.New("collector credential is unavailable")
+	}
+	defer func() {
+		if errClose := file.Close(); errClose != nil {
+			log.WithError(errClose).Warn("close Internal Tools collector credential file")
+		}
+	}()
+	data, errRead := io.ReadAll(io.LimitReader(file, collectorTokenMaxFileBytes+1))
+	if errRead != nil || len(data) > collectorTokenMaxFileBytes || !utf8.Valid(data) {
+		return "", errors.New("collector credential is unavailable")
+	}
+	token := strings.TrimSpace(string(data))
+	if len(token) < collectorTokenMinLength || len(token) > collectorTokenMaxLength || strings.IndexFunc(token, unicode.IsSpace) >= 0 {
+		return "", errors.New("collector credential is unavailable")
+	}
+	return token, nil
+}
+
+func bearerToken(header string) string {
+	scheme, token, found := strings.Cut(header, " ")
+	if !found || !strings.EqualFold(scheme, "Bearer") || token == "" || token != strings.TrimSpace(token) || strings.IndexFunc(token, unicode.IsSpace) >= 0 {
+		return ""
+	}
+	return token
+}
+
+func constantTimeTokenEqual(expected, provided string) bool {
+	expectedHash := sha256.Sum256([]byte(expected))
+	providedHash := sha256.Sum256([]byte(provided))
+	return subtle.ConstantTimeCompare(expectedHash[:], providedHash[:]) == 1
 }
 
 func (h *Handler) listQuotas(c *gin.Context) {
