@@ -220,7 +220,7 @@ func sanitizeQuotaWindows(usage *claudeauth.OAuthUsage) []quotaWindow {
 		}
 	}
 	appendWindow("five_hour", "5-hour limit", usage.FiveHour)
-	appendWindow("seven_day", "Weekly limit", usage.SevenDay)
+	appendWindow("seven_day", "7-day limit", usage.SevenDay)
 	appendWindow("seven_day_opus", "Opus weekly", usage.SevenDayOpus)
 	appendWindow("seven_day_sonnet", "Sonnet weekly", usage.SevenDaySonnet)
 	appendWindow("seven_day_overage_included", "Weekly incl. extra usage", usage.SevenDayOverageIncluded)
