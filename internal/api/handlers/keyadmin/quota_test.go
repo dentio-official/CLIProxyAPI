@@ -49,6 +49,16 @@ func TestClaudeQuotaSourceSanitizesWindowsAndCaches(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("fetch calls = %d, want one cached call", calls)
 	}
+	now = now.Add(quotaCacheTTL - time.Second)
+	_ = source.Snapshot(context.Background())
+	if calls != 1 {
+		t.Fatalf("fetch calls before cache expiry = %d, want one", calls)
+	}
+	now = now.Add(time.Second)
+	_ = source.Snapshot(context.Background())
+	if calls != 2 {
+		t.Fatalf("fetch calls at cache expiry = %d, want two", calls)
+	}
 	if len(first.Accounts) != 1 || len(second.Accounts) != 1 {
 		t.Fatalf("accounts = %#v / %#v, want one", first.Accounts, second.Accounts)
 	}

@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	quotaCacheTTL       = 60 * time.Second
+	quotaCacheTTL       = 5 * time.Minute
 	quotaRequestTimeout = 8 * time.Second
 	quotaMaxAccounts    = 64
 	quotaMaxScoped      = 16
